@@ -1,0 +1,5 @@
+{"timestamp": "2024-01-15T10:00:00Z", "level": "INFO", "message": "Application started", "tags": ["startup", "system"], "metadata": {"source": "main.py", "line": 45}}
+{"timestamp": "2024-01-15T10:05:00Z", "level": "WARNING", "message": "High memory usage detected", "tags": ["performance", "memory", "alert"], "metadata": {"source": "monitor.py", "line": 102, "memory_mb": 2048}}
+{"timestamp": "2024-01-15T10:10:00Z", "level": "ERROR", "message": "Database connection failed", "tags": ["database", "error"], "metadata": {"source": "db.py", "line": 78, "retry_count": 3}, "stack_trace": ["db.py:78", "main.py:120"]}
+{"timestamp": "2024-01-15T10:15:00Z", "level": "INFO", "message": "User authentication successful", "tags": ["auth"], "metadata": {"source": "auth.py", "user_id": 42}}
+{"timestamp": "2024-01-15T10:20:00Z", "level": "DEBUG", "message": "Cache hit", "tags": ["cache", "performance", "optimization", "redis"], "metadata": {"source": "cache.py", "line": 234, "key": "user:42:profile", "ttl": 3600}}
