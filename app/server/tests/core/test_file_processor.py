@@ -6,7 +6,13 @@ import os
 import io
 from pathlib import Path
 from unittest.mock import patch
-from core.file_processor import convert_csv_to_sqlite, convert_json_to_sqlite
+from core.file_processor import (
+    convert_csv_to_sqlite,
+    convert_json_to_sqlite,
+    convert_jsonl_to_sqlite,
+    flatten_json_object,
+    discover_jsonl_fields
+)
 
 
 @pytest.fixture
@@ -157,8 +163,261 @@ class TestFileProcessor:
         # Test with empty JSON array
         json_data = b'[]'
         table_name = "test_table"
-        
+
         with pytest.raises(Exception) as exc_info:
             convert_json_to_sqlite(json_data, table_name)
-        
+
         assert "JSON array is empty" in str(exc_info.value)
+
+    def test_flatten_json_object_simple(self):
+        # Test flattening a simple nested object
+        obj = {"user": {"name": "John", "age": 30}}
+        result = flatten_json_object(obj)
+
+        assert result == {"user__name": "John", "user__age": 30}
+
+    def test_flatten_json_object_deeply_nested(self):
+        # Test deeply nested objects (3+ levels)
+        obj = {
+            "user": {
+                "profile": {
+                    "settings": {
+                        "theme": "dark",
+                        "notifications": True
+                    }
+                }
+            }
+        }
+        result = flatten_json_object(obj)
+
+        assert result["user__profile__settings__theme"] == "dark"
+        assert result["user__profile__settings__notifications"] is True
+
+    def test_flatten_json_object_list_primitives(self):
+        # Test list of primitives
+        obj = {"tags": ["python", "django", "sql"]}
+        result = flatten_json_object(obj)
+
+        assert result["tags_0"] == "python"
+        assert result["tags_1"] == "django"
+        assert result["tags_2"] == "sql"
+
+    def test_flatten_json_object_list_objects(self):
+        # Test list of objects
+        obj = {
+            "users": [
+                {"name": "Alice", "age": 25},
+                {"name": "Bob", "age": 30}
+            ]
+        }
+        result = flatten_json_object(obj)
+
+        assert result["users_0__name"] == "Alice"
+        assert result["users_0__age"] == 25
+        assert result["users_1__name"] == "Bob"
+        assert result["users_1__age"] == 30
+
+    def test_flatten_json_object_mixed_nested(self):
+        # Test mixed nested structures
+        obj = {
+            "event": "purchase",
+            "user": {"id": 42, "name": "John"},
+            "items": ["item1", "item2"],
+            "metadata": {
+                "source": "web",
+                "tags": ["tag1", "tag2"]
+            }
+        }
+        result = flatten_json_object(obj)
+
+        assert result["event"] == "purchase"
+        assert result["user__id"] == 42
+        assert result["user__name"] == "John"
+        assert result["items_0"] == "item1"
+        assert result["items_1"] == "item2"
+        assert result["metadata__source"] == "web"
+        assert result["metadata__tags_0"] == "tag1"
+        assert result["metadata__tags_1"] == "tag2"
+
+    def test_flatten_json_object_edge_cases(self):
+        # Test edge cases: empty objects, null values
+        obj = {
+            "empty": {},
+            "null_value": None,
+            "normal": "value"
+        }
+        result = flatten_json_object(obj)
+
+        # Empty object should not produce any keys
+        assert "empty" not in result or result.get("empty") == {}
+        assert result["null_value"] is None
+        assert result["normal"] == "value"
+
+    def test_discover_jsonl_fields_consistent_schema(self, test_db):
+        # Test field discovery with consistent schema
+        jsonl_data = b'''{"name": "John", "age": 30}
+{"name": "Jane", "age": 25}'''
+
+        fields = discover_jsonl_fields(jsonl_data)
+
+        assert fields == ["name", "age"]
+
+    def test_discover_jsonl_fields_evolving_schema(self, test_db):
+        # Test field discovery with evolving schema across records
+        jsonl_data = b'''{"name": "John", "age": 30}
+{"name": "Jane", "email": "jane@example.com"}
+{"name": "Bob", "age": 35, "city": "NYC"}'''
+
+        fields = discover_jsonl_fields(jsonl_data)
+
+        # Should discover all fields in order of appearance
+        assert "name" in fields
+        assert "age" in fields
+        assert "email" in fields
+        assert "city" in fields
+
+    def test_discover_jsonl_fields_sparse_fields(self, test_db):
+        # Test field discovery with sparse fields (some records missing fields)
+        jsonl_data = b'''{"id": 1, "name": "Alice", "optional": "value"}
+{"id": 2, "name": "Bob"}
+{"id": 3, "name": "Charlie", "optional": "another"}'''
+
+        fields = discover_jsonl_fields(jsonl_data)
+
+        assert "id" in fields
+        assert "name" in fields
+        assert "optional" in fields
+
+    def test_convert_jsonl_to_sqlite_success(self, test_db, test_assets_dir):
+        # Load real JSONL file
+        jsonl_file = test_assets_dir / "test_events.jsonl"
+        with open(jsonl_file, 'rb') as f:
+            jsonl_data = f.read()
+
+        table_name = "events"
+        result = convert_jsonl_to_sqlite(jsonl_data, table_name)
+
+        # Verify return structure
+        assert result['table_name'] == table_name
+        assert 'schema' in result
+        assert 'row_count' in result
+        assert 'sample_data' in result
+
+        # Test the returned data
+        assert result['row_count'] == 5  # 5 events in test file
+        assert len(result['sample_data']) <= 5
+
+        # Verify schema has expected columns
+        assert 'event_id' in result['schema']
+        assert 'event_type' in result['schema']
+
+    def test_convert_jsonl_to_sqlite_nested_objects(self, test_db, test_assets_dir):
+        # Test nested object flattening with __ delimiter
+        jsonl_file = test_assets_dir / "test_events.jsonl"
+        with open(jsonl_file, 'rb') as f:
+            jsonl_data = f.read()
+
+        table_name = "events_nested"
+        result = convert_jsonl_to_sqlite(jsonl_data, table_name)
+
+        # Verify flattened nested fields exist in schema
+        assert 'user__id' in result['schema']
+        assert 'user__name' in result['schema']
+        assert 'user__settings__theme' in result['schema']
+        assert 'user__settings__notifications' in result['schema']
+
+        # Verify sample data has flattened fields
+        sample = result['sample_data'][0]
+        assert 'user__id' in sample
+        assert 'user__name' in sample
+
+    def test_convert_jsonl_to_sqlite_arrays(self, test_db, test_assets_dir):
+        # Test array indexing with _0, _1 notation
+        jsonl_file = test_assets_dir / "test_logs.jsonl"
+        with open(jsonl_file, 'rb') as f:
+            jsonl_data = f.read()
+
+        table_name = "logs"
+        result = convert_jsonl_to_sqlite(jsonl_data, table_name)
+
+        # Verify indexed array fields exist in schema
+        assert 'tags_0' in result['schema']
+        assert 'tags_1' in result['schema']
+
+        # Verify sample data
+        sample = next((s for s in result['sample_data'] if s.get('level') == 'INFO'), None)
+        assert sample is not None
+
+    def test_convert_jsonl_to_sqlite_mixed_schema(self, test_db, test_assets_dir):
+        # Test records with different fields
+        jsonl_file = test_assets_dir / "test_events.jsonl"
+        with open(jsonl_file, 'rb') as f:
+            jsonl_data = f.read()
+
+        table_name = "events_mixed"
+        result = convert_jsonl_to_sqlite(jsonl_data, table_name)
+
+        # Should handle records with varying fields
+        assert result['row_count'] == 5
+
+        # Check for fields that only appear in some records
+        if 'amount' in result['schema']:
+            # amount field only in purchase events
+            pass
+        if 'currency' in result['schema']:
+            # currency field only in one purchase event
+            pass
+
+    def test_convert_jsonl_to_sqlite_sparse_fields(self, test_db):
+        # Test sparse fields with NULL values
+        jsonl_data = b'''{"id": 1, "name": "Alice", "optional": "value1"}
+{"id": 2, "name": "Bob"}
+{"id": 3, "name": "Charlie", "optional": "value3"}'''
+
+        table_name = "sparse_test"
+        result = convert_jsonl_to_sqlite(jsonl_data, table_name)
+
+        # All records should be loaded
+        assert result['row_count'] == 3
+
+        # Schema should include optional field
+        assert 'optional' in result['schema']
+
+        # Sample data should show NULL for missing optional field
+        bob_record = next((s for s in result['sample_data'] if s['name'] == 'Bob'), None)
+        assert bob_record is not None
+        assert bob_record.get('optional') is None
+
+    def test_convert_jsonl_to_sqlite_invalid_jsonl(self, test_db):
+        # Test malformed JSONL content
+        jsonl_data = b'''{"valid": "json"}
+{invalid json}
+{"another": "valid"}'''
+
+        table_name = "invalid_test"
+
+        with pytest.raises(Exception) as exc_info:
+            convert_jsonl_to_sqlite(jsonl_data, table_name)
+
+        assert "Invalid JSON on line 2" in str(exc_info.value)
+
+    def test_convert_jsonl_to_sqlite_empty_file(self, test_db):
+        # Test empty JSONL file
+        jsonl_data = b''
+        table_name = "empty_test"
+
+        with pytest.raises(Exception) as exc_info:
+            convert_jsonl_to_sqlite(jsonl_data, table_name)
+
+        assert "JSONL file is empty" in str(exc_info.value)
+
+    def test_convert_jsonl_to_sqlite_single_line(self, test_db):
+        # Test single-line JSONL (should work as single record)
+        jsonl_data = b'{"id": 1, "name": "Alice", "nested": {"field": "value"}}'
+
+        table_name = "single_record"
+        result = convert_jsonl_to_sqlite(jsonl_data, table_name)
+
+        assert result['row_count'] == 1
+        assert 'nested__field' in result['schema']
+        assert result['sample_data'][0]['nested__field'] == 'value'

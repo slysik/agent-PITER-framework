@@ -1,0 +1,5 @@
+{"event_id": 1, "event_type": "login", "user": {"id": 101, "name": "Alice Smith", "settings": {"theme": "dark", "notifications": true}}, "timestamp": "2024-01-15T10:30:00Z"}
+{"event_id": 2, "event_type": "purchase", "user": {"id": 102, "name": "Bob Johnson", "settings": {"theme": "light", "notifications": false}}, "amount": 49.99, "timestamp": "2024-01-15T11:45:00Z"}
+{"event_id": 3, "event_type": "logout", "user": {"id": 101, "name": "Alice Smith"}, "timestamp": "2024-01-15T12:00:00Z"}
+{"event_id": 4, "event_type": "signup", "user": {"id": 103, "name": "Charlie Brown", "email": "charlie@example.com", "settings": {"theme": "dark"}}, "timestamp": "2024-01-15T13:15:00Z"}
+{"event_id": 5, "event_type": "purchase", "user": {"id": 103, "name": "Charlie Brown", "settings": {"theme": "dark", "notifications": true, "language": "en"}}, "amount": 129.99, "currency": "USD", "timestamp": "2024-01-15T14:30:00Z"}
